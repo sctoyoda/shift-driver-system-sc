@@ -28,7 +28,7 @@ import pdf_parser as parser
 # 定数
 # ────────────────────────────────────────────────
 
-MAIN_JOBS_ORDER = ['与野', '川口前川（スポット）', 'ヤオコー', '巣鴨', 'イイダ', '高島平', '東天紅', 'ハナマサ', 'イオン板橋']
+MAIN_JOBS_ORDER = ['与野', '川口前川（スポット）', 'ヤオコー', '巣鴨', 'イイダ', '滝野川', '高島平', '東天紅', 'ハナマサ', 'イオン板橋', 'ミート']
 EXCLUDED_JOBS   = {'ダイオ', '草加'}
 
 LOGO_DIR = os.path.join(os.path.dirname(__file__), 'logos')
@@ -85,6 +85,8 @@ JOB_COLORS = {
     'ハナマサ':   {'bg': '#fffde7', 'border': '#fdd835', 'header_bg': '#f9a825', 'header_txt': '#1a1a1a'},
     'イオン板橋': {'bg': '#fef8f3', 'border': '#c2713f', 'header_bg': '#a05a2c', 'header_txt': '#ffffff'},
     'ヤオコー':   {'bg': '#fff8f0', 'border': '#f97316', 'header_bg': '#c2410c', 'header_txt': '#ffffff'},
+    '滝野川':     {'bg': '#fafafa', 'border': '#757575', 'header_bg': '#37474f', 'header_txt': '#ffffff'},
+    'ミート':     {'bg': '#fce7f3', 'border': '#db2777', 'header_bg': '#9d174d', 'header_txt': '#ffffff'},
 }
 
 EARLY_JOB_COLORS = {
@@ -1012,10 +1014,12 @@ def generate_day_image(target_date_str: str) -> bytes:
         'ヤオコー': '#f97316',
         '巣鴨':    '#eab308',
         'イイダ':  '#94a3b8',
+        '滝野川':  '#94a3b8',
         '高島平':  '#38bdf8',
         'ハナマサ': '#ca8a04',
         '東天紅':  '#ef4444',
         'イオン板橋': '#c2713f',
+        'ミート':  '#f472b6',
     }
     PNG_EARLY_COLORS = {
         'リネン':      '#3b82f6',
@@ -1030,10 +1034,12 @@ def generate_day_image(target_date_str: str) -> bytes:
         'ヤオコー': 'ヤオコー',
         '巣鴨':    '西友巣鴨',
         'イイダ':  'イイダ',
+        '滝野川':  '滝野川',
         '高島平':  '高島平',
         'ハナマサ': 'ハナマサ',
         '東天紅':  '東天紅',
         'イオン板橋': 'イオン板橋',
+        'ミート':  'ミート矢澤',
     }
 
     # レイアウト定数
@@ -1055,7 +1061,7 @@ def generate_day_image(target_date_str: str) -> bytes:
     display_df = df[df['job_main'].notna() & (df['job_main'] != '')].copy()
     early_df   = df[df['job_early'].notna() & (df['job_early'] != '')].copy()
 
-    JOB_ORDER  = ['与野', '川口前川（スポット）', 'ヤオコー', '巣鴨', 'イイダ', '高島平', '東天紅', 'ハナマサ', 'イオン板橋']
+    JOB_ORDER  = ['与野', '川口前川（スポット）', 'ヤオコー', '巣鴨', 'イイダ', '滝野川', '高島平', '東天紅', 'ハナマサ', 'イオン板橋', 'ミート']
     JOB_HIDDEN = {'ダイオ'}   # 表示しない案件
     daytime_jobs = [j for j in JOB_ORDER if not display_df[display_df['job_main'] == j].empty]
     for j in display_df['job_main'].unique():
@@ -1163,18 +1169,20 @@ def generate_day_image(target_date_str: str) -> bytes:
             if not hide_badges:
                 # (text, bg, fg, bold)
                 badges = []
-                cfg = _effective_yono_type(row, driver_configs)
-                PNG_YONO_BADGE_MAP = {
-                    'sc4':   ('SC4走', '#7c3aed', '#ffffff', True),
-                    'sc5':   ('SC5走', '#16a34a', '#ffffff', True),
-                    'mae4':  ('前4走', '#1d4ed8', '#ffffff', True),
-                    'mae5':  ('前5走', '#d97706', '#ffffff', True),
-                    'roku':  ('6走',   '#f87171', '#ffffff', True),
-                    'shime': ('配車',  '#ffffff', '#1a1a1a', True),
-                    'late':  ('遅番',  '#9ca3af', '#ffffff', True),
-                }
-                if cfg in PNG_YONO_BADGE_MAP:
-                    badges.append(PNG_YONO_BADGE_MAP[cfg])
+                # 与野タイプバッジは与野案件のみ表示
+                if row.get('job_main') == '与野':
+                    cfg = _effective_yono_type(row, driver_configs)
+                    PNG_YONO_BADGE_MAP = {
+                        'sc4':   ('SC4走', '#7c3aed', '#ffffff', True),
+                        'sc5':   ('SC5走', '#16a34a', '#ffffff', True),
+                        'mae4':  ('前4走', '#1d4ed8', '#ffffff', True),
+                        'mae5':  ('前5走', '#d97706', '#ffffff', True),
+                        'roku':  ('6走',   '#f87171', '#ffffff', True),
+                        'shime': ('配車',  '#ffffff', '#1a1a1a', True),
+                        'late':  ('遅番',  '#9ca3af', '#ffffff', True),
+                    }
+                    if cfg in PNG_YONO_BADGE_MAP:
+                        badges.append(PNG_YONO_BADGE_MAP[cfg])
                 if row.get('yokonori_flag', 0):
                     badges.append(('横乗り', '#831843', '#f9a8d4', False))
                 if row.get('special_flag', 0):
@@ -1305,9 +1313,11 @@ def generate_day_pdf(target_date_str: str) -> bytes:
         '与野':    (67, 160,  71), '川口前川（スポット）':   (236,  72, 153),
         'ヤオコー': (249, 115,  22),
         '巣鴨':    (230,  81,   0),'イイダ':  ( 55,  71,  79),
+        '滝野川':  ( 55,  71,  79),
         '高島平':  ( 13,  71, 161),'東天紅':  (106,  27, 154),
         'ハナマサ':   (240, 185,   0),
         'イオン板橋': (194, 113,  63),
+        'ミート':  (219,  39, 119),
     }
     EARLY_COLORS = {
         'リネン': (13, 71, 161), 'リネン対面': (10, 48, 96),
@@ -1471,10 +1481,12 @@ def generate_day_pdf(target_date_str: str) -> bytes:
             if not hide_badges:
                 if row.get('special_flag'):  put_badge('特殊',  185, 28, 28)
                 if row.get('yokonori_flag'): put_badge('横乗り', 180, 83,  9)
-                yt = _get_yt(row)
-                if yt in YONO_BADGE:
-                    (br, bg_c, bb), lbl_b = YONO_BADGE[yt]
-                    put_badge(lbl_b, br, bg_c, bb)
+                # 与野タイプバッジは与野案件のみ表示
+                if row.get('job_main') == '与野':
+                    yt = _get_yt(row)
+                    if yt in YONO_BADGE:
+                        (br, bg_c, bb), lbl_b = YONO_BADGE[yt]
+                        put_badge(lbl_b, br, bg_c, bb)
 
             pdf.set_y(ry + ROW_H)
 
