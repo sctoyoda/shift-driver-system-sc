@@ -8,6 +8,7 @@ app.py - 軽貨物ドライバー シフト確認 Web アプリ (Streamlit)
   - CSV / PDFダウンロード
 """
 import hashlib
+import hmac
 import io
 import os
 import re
@@ -15,6 +16,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+import extra_streamlit_components as stx
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -1851,8 +1853,39 @@ def tab_download():
 # メインエントリポイント
 # ────────────────────────────────────────────────
 
-def _auth_token(password: str) -> str:
-    return hashlib.sha256(f"shift-sys-{password}".encode()).hexdigest()[:40]
+# ────────────────────────────────────────────────
+# クッキー認証
+# ────────────────────────────────────────────────
+
+COOKIE_NAME   = 'shift_auth'
+COOKIE_EXPIRY = 30  # days（iPhoneSafariでは7日前後で削除される場合あり）
+
+
+def _get_cookie_secret() -> str:
+    """署名用シークレットを Secrets から取得。未設定なら空文字。"""
+    try:
+        return st.secrets['COOKIE_SECRET']
+    except Exception:
+        return ''
+
+
+def _make_auth_token(secret: str) -> str:
+    """HMAC-SHA256 署名付き認証トークンを生成する。"""
+    payload = 'shift-auth-v1'
+    sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f'{payload}.{sig}'
+
+
+def _verify_auth_token(token: str, secret: str) -> bool:
+    """署名付き認証トークンを検証する（タイミング攻撃耐性あり）。"""
+    try:
+        payload, sig = token.split('.', 1)
+        if payload != 'shift-auth-v1':
+            return False
+        expected = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(sig, expected)
+    except Exception:
+        return False
 
 
 def _check_password() -> bool:
@@ -1865,34 +1898,19 @@ def _check_password() -> bool:
     except Exception:
         correct = os.environ.get('APP_PASSWORD', 'shift2026')
 
-    valid_token = _auth_token(correct)
+    cookie_secret = _get_cookie_secret()
 
-    # クエリパラメータ経由の自動ログイン（localStorage → JS → ?auth=token → ここ）
-    auth_param = st.query_params.get('auth', '')
-    if auth_param == valid_token:
-        st.session_state['_authenticated'] = True
-        st.query_params.clear()
-        st.rerun()
-        return True
+    # CookieManager（同じ key='shift_cm' で session 内に1インスタンス共有）
+    cm = stx.CookieManager(key='shift_cm')
 
-    # ページ読み込み時に localStorage を確認して自動リダイレクト
-    st.html(f"""
-        <script>
-        (function() {{
-            try {{
-                var t = window.parent.localStorage.getItem('shift_auth_token');
-                if (t && t === '{valid_token}') {{
-                    var url = new URL(window.parent.location.href);
-                    if (!url.searchParams.get('auth')) {{
-                        url.searchParams.set('auth', t);
-                        window.parent.location.replace(url.toString());
-                    }}
-                }}
-            }} catch(e) {{}}
-        }})();
-        </script>
-    """)
+    # ── クッキーによる自動ログイン ──
+    if cookie_secret:
+        cookie_val = cm.get(COOKIE_NAME)
+        if cookie_val and _verify_auth_token(str(cookie_val), cookie_secret):
+            st.session_state['_authenticated'] = True
+            return True
 
+    # ── ログイン画面 ──
     st.markdown("""
     <style>
     .login-wrap {
@@ -1924,26 +1942,16 @@ def _check_password() -> bool:
     </div>
     """, unsafe_allow_html=True)
 
-    pwd      = st.text_input('パスワード', type='password', placeholder='パスワードを入力')
-    remember = st.checkbox('このデバイスで記憶する')
+    pwd = st.text_input('パスワード', type='password', placeholder='パスワードを入力')
 
     if st.button('ログイン', use_container_width=True):
         if pwd == correct:
             st.session_state['_authenticated'] = True
-            if remember:
-                # localStorage に保存して ?auth=token 付きでリロード
-                st.html(f"""
-                    <script>
-                    try {{
-                        window.parent.localStorage.setItem('shift_auth_token', '{valid_token}');
-                        var url = new URL(window.parent.location.href);
-                        url.searchParams.set('auth', '{valid_token}');
-                        window.parent.location.replace(url.toString());
-                    }} catch(e) {{}}
-                    </script>
-                """)
-            else:
-                st.rerun()
+            if cookie_secret:
+                token  = _make_auth_token(cookie_secret)
+                expiry = datetime.now() + timedelta(days=COOKIE_EXPIRY)
+                cm.set(COOKIE_NAME, token, expires_at=expiry)
+            st.rerun()
         else:
             st.error('パスワードが違います')
     return False
@@ -1965,6 +1973,16 @@ def main():
       <h1>シフト確認</h1>
       <div class="today-line">TODAY &nbsp; {today.year}.{today.month:02d}.{today.day:02d} &nbsp; {wd_today}曜日</div>
     </div>""", unsafe_allow_html=True)
+
+    # ── ログアウトボタン ──
+    if _get_cookie_secret():
+        cm_main = stx.CookieManager(key='shift_cm')
+        _, col_logout = st.columns([9, 1])
+        with col_logout:
+            if st.button('ログアウト', key='btn_logout', use_container_width=True):
+                cm_main.delete(COOKIE_NAME)
+                st.session_state.pop('_authenticated', None)
+                st.rerun()
 
     tabs = st.tabs(['稼働確認', '設定', 'アップロード', 'ダウンロード'])
     with tabs[0]: tab_view()
