@@ -362,6 +362,7 @@ def setup_page():
     .badge-roku        { background: #f87171; color: #fff; }
     .badge-shime       { background: #ffffff; color: #1a1a1a; border: 1px solid #9ca3af; }
     .badge-late        { background: #9ca3af; color: #fff; }
+    .badge-manual      { background: #f3f4f6; color: #6b7280; border: 1px solid #d1d5db; font-size: 0.65rem; }
 
     /* ── WARNING ── */
     .warning-card {
@@ -612,7 +613,7 @@ def _card_html(title: str, color: dict, drivers_html: str, count: int) -> str:
 
 def _driver_row_html(driver: str, job_early: Optional[str],
                      special: bool, yono_type: Optional[str] = None,
-                     yokonori: bool = False) -> str:
+                     yokonori: bool = False, is_manual: bool = False) -> str:
     badges = ''
     if job_early:
         badges += f'<span class="badge badge-early">{job_early}</span>'
@@ -632,6 +633,8 @@ def _driver_row_html(driver: str, job_early: Optional[str],
         badges += '<span class="badge badge-yokonori">横乗り</span>'
     if special:
         badges += '<span class="badge badge-special">特殊</span>'
+    if is_manual:
+        badges += '<span class="badge badge-manual">✎</span>'
 
     badges_html = f'<div class="d-badges">{badges}</div>' if badges else ''
     return f"""
@@ -696,12 +699,14 @@ def render_shift_view(target_date_str: str):
                 rows_html += _driver_row_html(
                     r['driver'], None, bool(r.get('special_flag')),
                     _effective_yono_type(r, driver_configs),
-                    yokonori=bool(r.get('yokonori_flag')))
+                    yokonori=bool(r.get('yokonori_flag')),
+                    is_manual=bool(r.get('is_manual', False)))
         else:
             for _, r in job_df.iterrows():
                 rows_html += _driver_row_html(
                     r['driver'], None, bool(r.get('special_flag')), None,
-                    yokonori=bool(r.get('yokonori_flag')))
+                    yokonori=bool(r.get('yokonori_flag')),
+                    is_manual=bool(r.get('is_manual', False)))
         st.markdown(_card_html(job, color, rows_html, len(job_df)), unsafe_allow_html=True)
 
     if not has_any:
@@ -720,9 +725,8 @@ def render_shift_view(target_date_str: str):
                 'header_bg': '#283593', 'header_txt': '#fff',
             })
             rows_html = ''.join(
-                f'<div class="driver-row">'
-                f'<span class="d-name">{r["driver"]}</span>'
-                f'</div>'
+                _driver_row_html(r['driver'], None, False,
+                                 is_manual=bool(r.get('is_manual', False)))
                 for _, r in grp.iterrows()
             )
             st.markdown(_card_html(early_job, color, rows_html, len(grp)), unsafe_allow_html=True)
@@ -799,10 +803,10 @@ def _build_shift_html(target_date_str: str) -> str:
             for i, r in enumerate(sorted_rows):
                 if i in sep_idx:
                     rows_html += '<div class="yono-sep"></div>'
-                rows_html += _driver_row_html(r['driver'], None, bool(r.get('special_flag')), _effective_yono_type(r, driver_configs), yokonori=bool(r.get('yokonori_flag')))
+                rows_html += _driver_row_html(r['driver'], None, bool(r.get('special_flag')), _effective_yono_type(r, driver_configs), yokonori=bool(r.get('yokonori_flag')), is_manual=bool(r.get('is_manual', False)))
         else:
             for _, r in job_df.iterrows():
-                rows_html += _driver_row_html(r['driver'], None, bool(r.get('special_flag')), None, yokonori=bool(r.get('yokonori_flag')))
+                rows_html += _driver_row_html(r['driver'], None, bool(r.get('special_flag')), None, yokonori=bool(r.get('yokonori_flag')), is_manual=bool(r.get('is_manual', False)))
         cards_html += _card_html(job, color, rows_html, len(job_df))
 
     early_section_html = ''
@@ -812,7 +816,8 @@ def _build_shift_html(target_date_str: str) -> str:
         for early_job, grp in early_df.groupby('job_early'):
             color = EARLY_JOB_COLORS.get(early_job, {'bg': '#eef2ff', 'border': '#3949ab', 'header_bg': '#283593', 'header_txt': '#fff'})
             rows_html = ''.join(
-                f'<div class="driver-row"><span class="d-name">{r["driver"]}</span></div>'
+                _driver_row_html(r['driver'], None, False,
+                                 is_manual=bool(r.get('is_manual', False)))
                 for _, r in grp.iterrows()
             )
             early_section_html += _card_html(early_job, color, rows_html, len(grp))
@@ -939,6 +944,7 @@ body {
 .badge-roku        { background: #f87171; color: #fff; }
 .badge-shime       { background: #ffffff; color: #1a1a1a; border: 1px solid #9ca3af; }
 .badge-late        { background: #9ca3af; color: #fff; }
+.badge-manual      { background: #f3f4f6; color: #6b7280; border: 1px solid #d1d5db; font-size: 0.65rem; }
 .total-bar {
     display: flex;
     align-items: baseline;
@@ -1164,7 +1170,8 @@ def generate_day_image(target_date_str: str) -> bytes:
                           dot_x + DOT_R, row_mid + DOT_R], fill=jcol)
 
             # ドライバー名
-            draw.text((dot_x + DOT_R + 10, row_mid), driver,
+            driver_disp = (driver + '  ✎') if row.get('is_manual') else driver
+            draw.text((dot_x + DOT_R + 10, row_mid), driver_disp,
                       font=f_driver, fill='white', anchor='lm')
 
             # バッジ
@@ -1469,7 +1476,8 @@ def generate_day_pdf(target_date_str: str) -> bytes:
 
             sf(drv_fs); ink(*C_TEXT)
             pdf.set_xy(x_cur, ry + (ROW_H - drv_fs * 0.35) / 2)
-            pdf.cell(CW - LEFT_BAR - 28, drv_fs * 0.35 + 1.5, t(row['driver']), align='L')
+            _drv_disp = (row['driver'] + ' ✎') if row.get('is_manual') else row['driver']
+            pdf.cell(CW - LEFT_BAR - 28, drv_fs * 0.35 + 1.5, t(_drv_disp), align='L')
 
             rx = cx + CW - 1.5
             def put_badge(lbl_b, br, bg_c, bb):
@@ -1619,6 +1627,142 @@ def tab_view():
             db.save_yono_overrides_bulk(view_date_str, new_overrides)
             st.success('✅ 与野タイプを保存しました。')
             st.rerun()
+
+    # ── 手動修正 ──
+    st.markdown('<hr class="thin-divider">', unsafe_allow_html=True)
+    st.markdown('<div class="section-label">手動修正</div>', unsafe_allow_html=True)
+
+    _shift_df    = yono_shift_df  # get_shifts_by_date() の結果（修正反映済み）
+    _today_drvs  = sorted(_shift_df['driver'].dropna().unique().tolist()) if not _shift_df.empty else []
+    _all_known   = db.get_all_known_drivers()
+
+    _JOB_OPT   = MAIN_JOBS_ORDER + ['その他']
+    _EARLY_OPT = ['（なし）'] + list(EARLY_JOB_COLORS.keys()) + ['その他']
+
+    op = st.selectbox(
+        '操作を選ぶ',
+        ['担当変更', 'ドライバー追加', '差し替え', '休み・中止'],
+        key='manual_op',
+        label_visibility='collapsed',
+    )
+
+    if op == '担当変更':
+        if not _today_drvs:
+            st.caption('この日のシフトデータがありません。')
+        else:
+            with st.form('manual_change_form'):
+                drv_c   = st.selectbox('ドライバー', _today_drvs, key='mc_driver')
+                new_job = st.selectbox('メイン案件', _JOB_OPT, key='mc_new_job')
+                cust_j  = st.text_input('案件名（自由入力）', key='mc_cust_j',
+                                        placeholder='「その他」選択時に入力')
+                new_ear = st.selectbox('早朝案件', _EARLY_OPT, key='mc_new_ear')
+                cust_e  = st.text_input('早朝案件名（自由入力）', key='mc_cust_e',
+                                        placeholder='「その他」選択時に入力')
+                ok_c = st.form_submit_button('変更を保存', use_container_width=True)
+            if ok_c:
+                fj = cust_j.strip() if new_job == 'その他' else new_job
+                fe = None
+                if new_ear == 'その他':
+                    fe = cust_e.strip() or None
+                elif new_ear != '（なし）':
+                    fe = new_ear
+                db.save_shift_override(view_date_str, drv_c, 'upsert', job_main=fj, job_early=fe)
+                st.success(f'✅ {drv_c} の担当を変更しました。')
+                st.rerun()
+
+    elif op == 'ドライバー追加':
+        _not_today = [d for d in _all_known if d not in _today_drvs]
+        with st.form('manual_add_form'):
+            sel_d   = st.selectbox('ドライバー一覧', ['（直接入力する）'] + _not_today, key='ma_sel_d')
+            txt_d   = st.text_input('または直接入力（こちらが優先）', key='ma_txt_d',
+                                    placeholder='名前を直接入力')
+            new_job = st.selectbox('メイン案件', _JOB_OPT, key='ma_new_job')
+            cust_j  = st.text_input('案件名（自由入力）', key='ma_cust_j',
+                                    placeholder='「その他」選択時に入力')
+            new_ear = st.selectbox('早朝案件', _EARLY_OPT, key='ma_new_ear')
+            cust_e  = st.text_input('早朝案件名（自由入力）', key='ma_cust_e',
+                                    placeholder='「その他」選択時に入力')
+            ok_a = st.form_submit_button('追加', use_container_width=True)
+        if ok_a:
+            drv_a = txt_d.strip() or (sel_d if sel_d != '（直接入力する）' else '')
+            if not drv_a:
+                st.warning('ドライバーを選択または入力してください。')
+            else:
+                fj = cust_j.strip() if new_job == 'その他' else new_job
+                fe = None
+                if new_ear == 'その他':
+                    fe = cust_e.strip() or None
+                elif new_ear != '（なし）':
+                    fe = new_ear
+                db.save_shift_override(view_date_str, drv_a, 'upsert', job_main=fj, job_early=fe)
+                db.register_drivers_if_new([drv_a])
+                st.success(f'✅ {drv_a} を追加しました。')
+                st.rerun()
+
+    elif op == '差し替え':
+        if not _today_drvs:
+            st.caption('この日のシフトデータがありません。')
+        else:
+            with st.form('manual_replace_form'):
+                drv_a = st.selectbox('差し替え元（休みにする人）', _today_drvs, key='mr_drv_a')
+                drv_b = st.selectbox('差し替え先（代わりに入る人）',
+                                     _all_known if _all_known else ['（登録なし）'], key='mr_drv_b')
+                ok_r  = st.form_submit_button('差し替え', use_container_width=True)
+            if ok_r and drv_a != drv_b:
+                row_a = _shift_df[_shift_df['driver'] == drv_a]
+                if not row_a.empty:
+                    a = row_a.iloc[0]
+                    _je = a.get('job_early')
+                    _je = None if (_je is None or (isinstance(_je, float) and pd.isna(_je))) else _je
+                    db.save_shift_override(
+                        view_date_str, drv_b, 'upsert',
+                        job_main=a.get('job_main'),
+                        job_early=_je,
+                    )
+                    db.save_shift_override(view_date_str, drv_a, 'delete')
+                    db.register_drivers_if_new([drv_b])
+                    st.success(f'✅ {drv_a} → {drv_b} に差し替えました。')
+                    st.rerun()
+
+    elif op == '休み・中止':
+        if not _today_drvs:
+            st.caption('この日のシフトデータがありません。')
+        else:
+            with st.form('manual_absent_form'):
+                drv_d = st.selectbox('ドライバー', _today_drvs, key='md_drv')
+                ok_d  = st.form_submit_button('休み・中止として保存', use_container_width=True)
+            if ok_d:
+                db.save_shift_override(view_date_str, drv_d, 'delete')
+                st.success(f'✅ {drv_d} を休み・中止にしました。')
+                st.rerun()
+
+    # ── 修正済み一覧 ──
+    _overrides = db.get_shift_overrides_by_date(view_date_str)
+    if _overrides:
+        st.markdown('<div class="section-label" style="margin-top:0.8rem;">修正済み一覧</div>',
+                    unsafe_allow_html=True)
+        for ov in _overrides:
+            col_info, col_btn = st.columns([3, 1])
+            with col_info:
+                if ov['action'] == 'delete':
+                    st.markdown(
+                        f'<div style="padding:0.4rem 0;color:#ef4444;">✘ {ov["driver"]}（休み・中止）</div>',
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    details = ov.get('job_main') or '—'
+                    if ov.get('job_early'):
+                        details += f'・{ov["job_early"]}'
+                    st.markdown(
+                        f'<div style="padding:0.4rem 0;color:#374151;">✎ {ov["driver"]} → {details}</div>',
+                        unsafe_allow_html=True,
+                    )
+            with col_btn:
+                if st.button('元に戻す',
+                             key=f'revert_{ov["driver"]}_{view_date_str}',
+                             use_container_width=True):
+                    db.delete_shift_override(view_date_str, ov['driver'])
+                    st.rerun()
 
     st.markdown('<hr class="thin-divider">', unsafe_allow_html=True)
     st.markdown('<div class="section-label">ダウンロード</div>', unsafe_allow_html=True)

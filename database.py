@@ -60,6 +60,20 @@ def init_db():
         )
     ''')
 
+    # 手動シフト修正（担当変更・追加・差し替え・休み）
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS shift_overrides (
+            date         TEXT NOT NULL,
+            driver       TEXT NOT NULL,
+            action       TEXT NOT NULL DEFAULT 'upsert',
+            job_main     TEXT,
+            job_early    TEXT,
+            special_flag INTEGER DEFAULT 0,
+            updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (date, driver)
+        )
+    ''')
+
     # shifts に yono_type 列を追加（既存テーブルへの移行対応）
     try:
         c.execute("ALTER TABLE shifts ADD COLUMN yono_type TEXT DEFAULT 'normal'")
@@ -123,14 +137,56 @@ def save_upload_record(upload_id: str, filename: str, year_month: str, record_co
 
 
 def get_shifts_by_date(target_date: str) -> pd.DataFrame:
-    """指定日のシフトを全件取得する"""
+    """指定日のシフトを全件取得する（手動修正を反映）"""
     conn = sqlite3.connect(DB_PATH)
     df = pd.read_sql_query(
         "SELECT * FROM shifts WHERE date = ? ORDER BY driver",
-        conn,
-        params=(target_date,),
+        conn, params=(target_date,),
+    )
+    overrides = pd.read_sql_query(
+        "SELECT * FROM shift_overrides WHERE date = ?",
+        conn, params=(target_date,),
     )
     conn.close()
+
+    df['is_manual'] = False
+
+    if overrides.empty:
+        return df
+
+    # delete アクション: そのドライバーを除外
+    delete_drivers = set(overrides[overrides['action'] == 'delete']['driver'].tolist())
+    if delete_drivers:
+        df = df[~df['driver'].isin(delete_drivers)].copy()
+        df.reset_index(drop=True, inplace=True)
+
+    # upsert アクション: 既存行の更新 or 新規追加
+    for _, ov in overrides[overrides['action'] == 'upsert'].iterrows():
+        driver = ov['driver']
+        jm  = None if pd.isna(ov['job_main'])    else ov['job_main']
+        je  = None if pd.isna(ov['job_early'])   else ov['job_early']
+        sf  = 0    if pd.isna(ov['special_flag']) else int(ov['special_flag'])
+        if driver in df['driver'].values:
+            mask = df['driver'] == driver
+            df.loc[mask, 'job_main']    = jm
+            df.loc[mask, 'job_early']   = je
+            df.loc[mask, 'special_flag'] = sf
+            df.loc[mask, 'is_manual']   = True
+        else:
+            base_cols = [c for c in df.columns if c != 'is_manual']
+            new_row = {c: None for c in base_cols}
+            new_row.update({
+                'driver': driver,
+                'date': target_date,
+                'job_main': jm,
+                'job_early': je,
+                'special_flag': sf,
+                'yono_type': 'normal',
+                'yokonori_flag': 0,
+                'is_manual': True,
+            })
+            df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+
     return df
 
 
@@ -313,3 +369,53 @@ def get_all_drivers_extended() -> list:
     config_drivers = {row[0] for row in c.fetchall()}
     conn.close()
     return sorted(shift_drivers | config_drivers)
+
+
+# ────────────────────────────────────────────────
+# 手動シフト修正
+# ────────────────────────────────────────────────
+
+def get_shift_overrides_by_date(target_date: str) -> list:
+    """指定日の手動修正一覧を返す"""
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute(
+        "SELECT driver, action, job_main, job_early, special_flag "
+        "FROM shift_overrides WHERE date = ? ORDER BY driver",
+        (target_date,),
+    )
+    rows = [
+        {'driver': r[0], 'action': r[1], 'job_main': r[2],
+         'job_early': r[3], 'special_flag': r[4]}
+        for r in c.fetchall()
+    ]
+    conn.close()
+    return rows
+
+
+def save_shift_override(date: str, driver: str, action: str,
+                        job_main=None, job_early=None, special_flag=0):
+    """手動修正を保存する（UPSERT）"""
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute('''
+        INSERT INTO shift_overrides (date, driver, action, job_main, job_early, special_flag, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(date, driver) DO UPDATE SET
+            action       = excluded.action,
+            job_main     = excluded.job_main,
+            job_early    = excluded.job_early,
+            special_flag = excluded.special_flag,
+            updated_at   = CURRENT_TIMESTAMP
+    ''', (date, driver, action, job_main, job_early, int(special_flag or 0)))
+    conn.commit()
+    conn.close()
+
+
+def delete_shift_override(date: str, driver: str):
+    """手動修正を削除する（元に戻す）"""
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("DELETE FROM shift_overrides WHERE date = ? AND driver = ?", (date, driver))
+    conn.commit()
+    conn.close()
